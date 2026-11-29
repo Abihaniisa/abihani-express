@@ -1,0 +1,38 @@
+
+# ==================================================
+# ABIHANI EXPRESS - LOCAL CREDENTIAL CONFIGURATION
+# ==================================================
+
+# ---------------- SUPABASE ----------------
+
+SUPABASE_URL="REPLACE_WITH_SUPABASE_PROJECT_URL"
+SUPABASE_PROJECT_REF="REPLACE_WITH_SUPABASE_PROJECT_ID"
+SUPABASE_PUBLISHABLE_KEY="REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY"
+SUPABASE_DB_PASSWORD="REPLACE_WITH_SUPABASE_DATABASE_PASSWORD"
+SUPABASE_ACCESS_TOKEN="REPLACE_WITH_SUPABASE_PERSONAL_ACCESS_TOKEN"
+
+
+# ---------------- RESEND ----------------
+
+RESEND_API_KEY="REPLACE_WITH_RESEND_API_KEY"
+RESEND_FROM_EMAIL="no-reply@mail.abihaniexpress.com.ng"
+RESEND_FROM_NAME="Abihani Express"
+
+# Supabase SMTP configuration
+SMTP_HOST="smtp.resend.com"
+SMTP_PORT="465"
+SMTP_USERNAME="resend"
+
+
+# ---------------- FIREBASE ----------------
+
+FIREBASE_PROJECT_ID="abihani-express-application"
+FIREBASE_PROJECT_NUMBER="REPLACE_WITH_FIREBASE_PROJECT_NUMBER"
+FIREBASE_ANDROID_APP_ID="REPLACE_WITH_FIREBASE_ANDROID_APP_ID"
+FIREBASE_ANDROID_PACKAGE="com.abihaniisa.abihaniexpress"
+
+FIREBASE_ADMIN_EMAIL="firebase-adminsdk-fbsvc@abihani-express-application.iam.gserviceaccount.com"
+
+# Paths relative to the Credentials folder
+FIREBASE_ANDROID_CONFIG="google-services.json"
+FIREBASE_ADMIN_CREDENTIALS="abihani-express-application-6982291a38fb.json"
