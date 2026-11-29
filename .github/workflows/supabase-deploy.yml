@@ -38,7 +38,9 @@ jobs:
           version: latest
 
       - name: Push database migrations (uses SUPABASE_DB_URL if set)
+        id: db_push
         if: steps.check_secrets.outputs.configured == 'true'
+        continue-on-error: true
         run: |
           if [ -n "${SUPABASE_DB_URL:-}" ]; then
             supabase db push --db-url "$SUPABASE_DB_URL" --include-all
@@ -61,3 +63,9 @@ jobs:
               supabase functions deploy "$fn_name" --project-ref "$SUPABASE_PROJECT_REF"
             fi
           done
+
+      - name: Fail job if DB push failed without SUPABASE_DB_URL
+        if: steps.check_secrets.outputs.configured == 'true' && steps.db_push.outcome == 'failure'
+        run: |
+          echo "Database push failed (IPv6-only direct host on runner). Add SUPABASE_DB_URL (IPv4 pooler URI) to GitHub Secrets to run db push automatically."
+          exit 1
