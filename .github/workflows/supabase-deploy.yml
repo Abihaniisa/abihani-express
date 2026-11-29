@@ -15,6 +15,7 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
 
     steps:
       - name: Checkout repository
@@ -36,12 +37,16 @@ jobs:
         with:
           version: latest
 
-      - name: Link project (IPv4-safe) and push database migrations
+      - name: Link project and push database migrations
         if: steps.check_secrets.outputs.configured == 'true'
         run: |
-          supabase link --project-ref "$SUPABASE_PROJECT_REF" --dns-resolver=https || supabase link --project-ref "$SUPABASE_PROJECT_REF"
-          if [ -n "${SUPABASE_DB_PASSWORD:-}" ]; then
-            PGPASSWORD="$SUPABASE_DB_PASSWORD" supabase db push --remote --password "$SUPABASE_DB_PASSWORD" --include-all
+          supabase link --project-ref "$SUPABASE_PROJECT_REF" --dns-resolver=https
+
+          if [ -n "${SUPABASE_DB_URL:-}" ]; then
+            supabase db push --db-url "$SUPABASE_DB_URL" --include-all
+          elif [ -n "${SUPABASE_DB_PASSWORD:-}" ]; then
+            supabase db push --remote --password "$SUPABASE_DB_PASSWORD" --include-all || \
+            supabase db push --linked --password "$SUPABASE_DB_PASSWORD" --include-all
           else
             supabase db push --remote --include-all
           fi
