@@ -43,7 +43,7 @@ jobs:
         continue-on-error: true
         run: |
           if [ -n "${SUPABASE_DB_URL:-}" ]; then
-            supabase db push --db-url "$SUPABASE_DB_URL" --include-all
+            supabase db push --db-url "$SUPABASE_DB_URL" --include-all --yes
           else
             supabase link --project-ref "$SUPABASE_PROJECT_REF"
             if [ -n "${SUPABASE_DB_PASSWORD:-}" ]; then
