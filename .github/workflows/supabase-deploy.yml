@@ -36,14 +36,14 @@ jobs:
         with:
           version: latest
 
-      - name: Link project and push database migrations to linked remote
+      - name: Link project (IPv4-safe) and push database migrations
         if: steps.check_secrets.outputs.configured == 'true'
         run: |
-          supabase link --project-ref "$SUPABASE_PROJECT_REF"
+          supabase link --project-ref "$SUPABASE_PROJECT_REF" --dns-resolver=https || supabase link --project-ref "$SUPABASE_PROJECT_REF"
           if [ -n "${SUPABASE_DB_PASSWORD:-}" ]; then
-            supabase db push --linked --password "$SUPABASE_DB_PASSWORD" --include-all
+            PGPASSWORD="$SUPABASE_DB_PASSWORD" supabase db push --remote --password "$SUPABASE_DB_PASSWORD" --include-all
           else
-            supabase db push --linked --include-all
+            supabase db push --remote --include-all
           fi
 
       - name: Deploy Edge Functions
