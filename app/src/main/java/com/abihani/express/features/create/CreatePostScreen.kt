@@ -5,217 +5,104 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.abihani.express.core.config.AppConfig
-import com.abihani.express.core.ui.AbihaniRed
 
 @Composable
 fun CreatePostScreen(
-    isAuthenticated: Boolean,
-    isPublishing: Boolean,
-    uploadProgress: Float,
+    canPost: Boolean,
+    defaultWhatsApp: String,
+    isSubmitting: Boolean,
     statusMessage: String?,
-    onRequireAuth: () -> Unit,
-    onPublishPost: (
-        mediaType: String,
-        selectedUris: List<Uri>,
-        productName: String,
+    onPublish: (
+        title: String,
         description: String,
-        priceAmount: Double,
-        currencyCode: String,
-        productLocation: String,
-        category: String
+        priceNgn: Double,
+        category: String,
+        whatsappNumber: String,
+        mediaBytes: ByteArray,
+        extension: String,
+        mimeType: String,
+        mediaType: String
     ) -> Unit
 ) {
-    var mediaType by remember { mutableStateOf("photo") }
-    var selectedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    var productName by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var priceText by remember { mutableStateOf("") }
-    var currency by remember { mutableStateOf("NGN") }
-    var productLocation by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("General") }
-    var validationError by remember { mutableStateOf<String?>(null) }
-
-    val multiPhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
-    ) { uris ->
-        selectedUris = uris.take(AppConfig.MAX_PHOTOS_PER_POST)
+    if (!canPost) {
+        Box(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+            Text("Only approved sellers or admins can publish listings. Submit a seller application from your Profile tab.")
+        }
+        return
     }
 
-    val singleVideoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        selectedUris = if (uri != null) listOf(uri) else emptyList()
+    val context = LocalContext.current
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var priceText by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("General") }
+    var whatsapp by remember { mutableStateOf(defaultWhatsApp) }
+    var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    var pickedMime by remember { mutableStateOf("image/jpeg") }
+    var pickedMediaType by remember { mutableStateOf("image") }
+    var pickedExt by remember { mutableStateOf("jpg") }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            pickedUri = uri
+            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+            pickedMime = mime
+            if (mime.startsWith("video/")) {
+                pickedMediaType = "video"
+                pickedExt = "mp4"
+            } else {
+                pickedMediaType = "image"
+                pickedExt = if (mime.contains("png")) "png" else "jpg"
+            }
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "Create Listing",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Every registered account can publish posts. Up to 5 photos or 1 video per listing.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Publish Product Listing", style = MaterialTheme.typography.titleLarge)
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilterChip(
-                selected = mediaType == "photo",
-                onClick = {
-                    mediaType = "photo"
-                    selectedUris = selectedUris.take(AppConfig.MAX_PHOTOS_PER_POST)
-                },
-                label = { Text("Photos (Max 5)") }
-            )
-            FilterChip(
-                selected = mediaType == "video",
-                onClick = {
-                    mediaType = "video"
-                    selectedUris = selectedUris.take(AppConfig.MAX_VIDEOS_PER_POST)
-                },
-                label = { Text("Video (Max 1)") }
-            )
+        Button(onClick = { picker.launch("*/*") }) {
+            Text(if (pickedUri == null) "Select Photo or Video" else "Change Selected Media")
         }
 
-        OutlinedButton(
-            onClick = {
-                if (!isAuthenticated) {
-                    onRequireAuth()
-                } else if (mediaType == "photo") {
-                    multiPhotoPicker.launch("image/*")
-                } else {
-                    singleVideoPicker.launch("video/*")
-                }
-            },
-            shape = RoundedCornerShape(10.dp)
-        ) {
-            Text(
-                if (selectedUris.isEmpty()) {
-                    if (mediaType == "photo") "Select Up to 5 Photos" else "Select 1 Video"
-                } else {
-                    "Selected ${selectedUris.size} ${if (mediaType == "photo") "photo(s)" else "video"} (Tap to change)"
-                }
-            )
+        if (pickedUri != null) {
+            Text("Selected ($pickedMediaType): ${pickedUri.toString().takeLast(36)}", style = MaterialTheme.typography.bodySmall)
         }
 
-        OutlinedTextField(
-            value = productName,
-            onValueChange = { productName = it },
-            label = { Text("Product Name *") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = priceText,
-                onValueChange = { priceText = it },
-                label = { Text("Price *") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = currency,
-                onValueChange = { currency = it },
-                label = { Text("Currency") },
-                singleLine = true,
-                modifier = Modifier.width(110.dp)
-            )
-        }
-
-        OutlinedTextField(
-            value = productLocation,
-            onValueChange = { productLocation = it },
-            label = { Text("Actual Product Location *") },
-            placeholder = { Text("e.g., Wuse II, Abuja or Ikeja, Lagos") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = category,
-            onValueChange = { category = it },
-            label = { Text("Category") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = description,
-            onValueChange = { description = it },
-            label = { Text("Product Description") },
-            minLines = 3,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (isPublishing) {
-            LinearProgressIndicator(
-                progress = { uploadProgress.coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-                color = AbihaniRed
-            )
-            Text(
-                text = "Publishing listing... ${(uploadProgress * 100).toInt()}%",
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-
-        if (validationError != null) {
-            Text(validationError!!, color = AbihaniRed, style = MaterialTheme.typography.bodySmall)
-        }
-
-        if (statusMessage != null) {
-            Text(statusMessage, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-        }
+        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Product Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = priceText, onValueChange = { priceText = it }, label = { Text("Price (NGN)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = whatsapp, onValueChange = { whatsapp = it }, label = { Text("WhatsApp Number (e.g. 2348012345678)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, minLines = 3, modifier = Modifier.fillMaxWidth())
 
         Button(
+            enabled = !isSubmitting && title.isNotBlank() && pickedUri != null,
             onClick = {
-                if (!isAuthenticated) {
-                    onRequireAuth()
-                    return@Button
-                }
-                val price = priceText.toDoubleOrNull()
-                if (productName.isBlank() || price == null || price < 0.0 || productLocation.isBlank()) {
-                    validationError = "Please provide product name, valid non-negative price, and product location."
-                    return@Button
-                }
-                validationError = null
-                onPublishPost(
-                    mediaType,
-                    selectedUris,
-                    productName,
-                    description,
-                    price,
-                    currency,
-                    productLocation,
-                    category
-                )
+                val uri = pickedUri ?: return@Button
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Button
+                val price = priceText.toDoubleOrNull() ?: 0.0
+                onPublish(title, description, price, category, whatsapp, bytes, pickedExt, pickedMime, pickedMediaType)
             },
-            enabled = !isPublishing,
-            colors = ButtonDefaults.buttonColors(containerColor = AbihaniRed),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Publish Listing", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(if (isSubmitting) "Uploading & Publishing..." else "Publish to Feed")
+        }
+
+        if (!statusMessage.isNullOrBlank()) {
+            Text(statusMessage, color = MaterialTheme.colorScheme.secondary)
         }
     }
 }

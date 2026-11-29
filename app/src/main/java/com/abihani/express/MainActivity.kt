@@ -3,33 +3,35 @@ package com.abihani.express
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import com.abihani.express.core.config.AppConfig
 import com.abihani.express.core.model.*
+import com.abihani.express.core.network.SupabaseApiClient
 import com.abihani.express.core.ranking.FeedRankingEngine
-import com.abihani.express.core.ui.AbihaniRed
 import com.abihani.express.core.ui.AbihaniTheme
 import com.abihani.express.features.activity.ActivityNotificationsScreen
-import com.abihani.express.features.admin.AdminDashboardScreen
-import com.abihani.express.features.auth.AuthScreen
 import com.abihani.express.features.create.CreatePostScreen
 import com.abihani.express.features.discover.DiscoverScreen
 import com.abihani.express.features.feed.MarketFeedScreen
 import com.abihani.express.features.profile.ProfileAndSellerScreen
+import com.abihani.express.service.AbihaniFirebaseMessagingService
 import kotlinx.coroutines.launch
-import java.util.UUID
 
-enum class NavDestination(val label: String, val icon: ImageVector) {
-    MARKET("Market", Icons.Filled.LocalMall),
-    DISCOVER("Discover", Icons.Filled.Explore),
-    CREATE("Create", Icons.Filled.AddCircle),
+private enum class AppTab(val label: String, val icon: ImageVector) {
+    FEED("Feed", Icons.Filled.PlayArrow),
+    DISCOVER("Discover", Icons.Filled.Search),
+    CREATE("Post", Icons.Filled.AddCircle),
     ACTIVITY("Activity", Icons.Filled.Notifications),
     PROFILE("Profile", Icons.Filled.Person)
 }
@@ -37,430 +39,237 @@ enum class NavDestination(val label: String, val icon: ImageVector) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = application as AbihaniApplication
-
         setContent {
-            val scope = rememberCoroutineScope()
-            val api = app.apiClient
-            val context = LocalContext.current
+            AbihaniTheme {
+                AbihaniExpressApp()
+            }
+        }
+    }
+}
 
-            var currentDestination by remember { mutableStateOf(NavDestination.MARKET) }
-            var showAuthSheet by remember { mutableStateOf(false) }
-            var showAdminSheet by remember { mutableStateOf(false) }
+@Composable
+private fun AbihaniExpressApp() {
+    val scope = rememberCoroutineScope()
+    var selectedTab by remember { mutableStateOf(AppTab.FEED) }
 
-            var session by remember { mutableStateOf(api.getSession()) }
-            var currentUser by remember { mutableStateOf<UserProfile?>(null) }
-            var mySellerApp by remember { mutableStateOf<SellerApplication?>(null) }
-            var adminApplications by remember { mutableStateOf<List<SellerApplication>>(emptyList()) }
+    var session by remember { mutableStateOf<AuthSession?>(null) }
+    var profile by remember { mutableStateOf<UserProfile?>(null) }
+    var isAuthLoading by remember { mutableStateOf(false) }
+    var authMessage by remember { mutableStateOf<String?>(null) }
 
-            var rawPosts by remember { mutableStateOf<List<ProductPost>>(emptyList()) }
-            var followedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-            var notifications by remember { mutableStateOf<List<NotificationItem>>(emptyList()) }
+    var rawPosts by remember { mutableStateOf<List<MarketplacePost>>(emptyList()) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
 
-            var isLoadingFeed by remember { mutableStateOf(true) }
-            var feedError by remember { mutableStateOf<String?>(null) }
+    var notifications by remember { mutableStateOf<List<NotificationItem>>(emptyList()) }
+    var pendingApplications by remember { mutableStateOf<List<SellerApplicationItem>>(emptyList()) }
 
-            var authLoading by remember { mutableStateOf(false) }
-            var authError by remember { mutableStateOf<String?>(null) }
-            var authInfo by remember { mutableStateOf<String?>(null) }
+    var isPublishing by remember { mutableStateOf(false) }
+    var publishStatus by remember { mutableStateOf<String?>(null) }
+    var sellerMessage by remember { mutableStateOf<String?>(null) }
 
-            var isPublishing by remember { mutableStateOf(false) }
-            var uploadProgress by remember { mutableFloatStateOf(0f) }
-            var createStatus by remember { mutableStateOf<String?>(null) }
-            var profileStatus by remember { mutableStateOf<String?>(null) }
+    fun refreshFeed() {
+        scope.launch {
+            SupabaseApiClient.fetchFeedPosts(session).onSuccess { rawPosts = it }
+        }
+    }
 
-            var activeCommentPost by remember { mutableStateOf<ProductPost?>(null) }
-            var postComments by remember { mutableStateOf<List<PostComment>>(emptyList()) }
-            var commentInput by remember { mutableStateOf("") }
+    fun refreshUserData(currentSession: AuthSession, currentProfile: UserProfile) {
+        scope.launch {
+            SupabaseApiClient.fetchNotifications(currentSession).onSuccess { notifications = it }
+            if (currentProfile.isAdmin) {
+                SupabaseApiClient.fetchPendingSellerApplications(currentSession).onSuccess { pendingApplications = it }
+            }
+            AbihaniFirebaseMessagingService.TokenHolder.latestToken?.let { tok ->
+                SupabaseApiClient.updateFcmToken(currentSession, tok)
+            }
+        }
+    }
 
-            fun refreshAllData() {
-                scope.launch {
-                    isLoadingFeed = true
-                    feedError = null
-                    val activeSession = api.getSession()
-                    session = activeSession
+    LaunchedEffect(Unit) {
+        refreshFeed()
+    }
 
-                    if (activeSession != null && activeSession.userId.isNotBlank()) {
-                        api.getProfile(activeSession.userId).onSuccess { prof ->
-                            currentUser = prof
-                            if (AppConfig.isFounderAdmin(prof.email, prof.isAdmin)) {
-                                api.adminFetchSellerApplications().onSuccess { adminApplications = it }
+    val rankedPosts = remember(rawPosts, searchQuery, selectedCategory) {
+        FeedRankingEngine.rankPosts(rawPosts, searchQuery, selectedCategory)
+    }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                AppTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = selectedTab == tab,
+                        onClick = {
+                            selectedTab = tab
+                            if (tab == AppTab.FEED || tab == AppTab.DISCOVER) refreshFeed()
+                            val s = session
+                            val p = profile
+                            if (s != null && p != null && (tab == AppTab.ACTIVITY || tab == AppTab.PROFILE)) {
+                                refreshUserData(s, p)
                             }
-                        }
-                        followedIds = api.getFollowedSellerIds(activeSession.userId)
-                        api.getMySellerApplication(activeSession.userId).onSuccess { mySellerApp = it }
-                        api.fetchNotifications(activeSession.userId).onSuccess { notifications = it }
-                    } else {
-                        currentUser = null
-                        followedIds = emptySet()
-                        mySellerApp = null
-                        notifications = emptyList()
-                    }
-
-                    api.fetchPostsWithSellers(activeSession?.userId)
-                        .onSuccess { rawPosts = it }
-                        .onFailure { feedError = it.message ?: "Failed to load feed" }
-
-                    isLoadingFeed = false
+                        },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) }
+                    )
                 }
             }
-
-            LaunchedEffect(Unit) {
-                refreshAllData()
-            }
-
-            val forYouRanked = remember(rawPosts, followedIds) {
-                FeedRankingEngine.rankForYou(rawPosts, followedIds)
-            }
-            val followingRanked = remember(rawPosts, followedIds) {
-                FeedRankingEngine.rankFollowing(rawPosts, followedIds)
-            }
-
-            val isDarkFeed = currentDestination == NavDestination.MARKET && !showAuthSheet && !showAdminSheet
-
-            AbihaniTheme(darkTheme = isDarkFeed) {
-                Scaffold(
-                    bottomBar = {
-                        NavigationBar {
-                            NavDestination.entries.forEach { dest ->
-                                val selected = currentDestination == dest
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { currentDestination = dest },
-                                    icon = { Icon(dest.icon, contentDescription = dest.label) },
-                                    label = { Text(dest.label) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = AbihaniRed,
-                                        selectedTextColor = AbihaniRed,
-                                        indicatorColor = AbihaniRed.copy(alpha = 0.14f)
-                                    )
-                                )
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when (selectedTab) {
+                AppTab.FEED -> MarketFeedScreen(
+                    posts = rankedPosts,
+                    onToggleLike = { post ->
+                        val s = session ?: run {
+                            authMessage = "Sign in to like products."
+                            selectedTab = AppTab.PROFILE
+                            return@MarketFeedScreen
+                        }
+                        scope.launch {
+                            SupabaseApiClient.toggleLike(s, post).onSuccess { updated ->
+                                rawPosts = rawPosts.map { if (it.id == updated.id) updated else it }
                             }
+                        }
+                    },
+                    onOrderWhatsApp = { post ->
+                        scope.launch {
+                            SupabaseApiClient.recordWhatsAppClick(post, session)
                         }
                     }
-                ) { innerPadding ->
-                    androidx.compose.foundation.layout.Box(modifier = Modifier.padding(innerPadding)) {
-                        when (currentDestination) {
-                            NavDestination.MARKET -> {
-                                MarketFeedScreen(
-                                    forYouPosts = forYouRanked,
-                                    followingPosts = followingRanked,
-                                    isLoading = isLoadingFeed,
-                                    errorMessage = feedError,
-                                    isAuthenticated = session != null && !session?.accessToken.isNullOrBlank(),
-                                    onRefresh = { refreshAllData() },
-                                    onRequireAuth = { showAuthSheet = true },
-                                    onToggleLike = { post ->
-                                        val uid = session?.userId ?: return@MarketFeedScreen
-                                        scope.launch {
-                                            api.toggleLike(uid, post.id, post.isLikedByMe).onSuccess {
-                                                refreshAllData()
-                                            }
-                                        }
-                                    },
-                                    onToggleFollow = { post ->
-                                        val uid = session?.userId ?: return@MarketFeedScreen
-                                        scope.launch {
-                                            api.toggleFollow(uid, post.authorId, post.isFollowedByMe).onSuccess {
-                                                refreshAllData()
-                                            }
-                                        }
-                                    },
-                                    onOpenComments = { post ->
-                                        activeCommentPost = post
-                                        scope.launch {
-                                            api.fetchComments(post.id).onSuccess { postComments = it }
-                                        }
-                                    },
-                                    onOpenSellerProfile = {
-                                        currentDestination = NavDestination.DISCOVER
-                                    },
-                                    onTrackWatchTime = { post, watchMs, completed ->
-                                        scope.launch {
-                                            api.recordEngagementEvent(
-                                                postId = post.id,
-                                                userId = session?.userId,
-                                                eventType = "watch_session",
-                                                watchDurationMs = watchMs,
-                                                completedVideo = completed
-                                            )
-                                        }
-                                    }
-                                )
-                            }
+                )
 
-                            NavDestination.DISCOVER -> {
-                                DiscoverScreen(
-                                    posts = rawPosts,
-                                    onSelectPost = { currentDestination = NavDestination.MARKET }
-                                )
-                            }
+                AppTab.DISCOVER -> DiscoverScreen(
+                    posts = rankedPosts,
+                    query = searchQuery,
+                    selectedCategory = selectedCategory,
+                    onQueryChange = { searchQuery = it },
+                    onCategoryChange = { selectedCategory = it },
+                    onSelectPost = { selectedTab = AppTab.FEED }
+                )
 
-                            NavDestination.CREATE -> {
-                                CreatePostScreen(
-                                    isAuthenticated = session != null && !session?.accessToken.isNullOrBlank(),
-                                    isPublishing = isPublishing,
-                                    uploadProgress = uploadProgress,
-                                    statusMessage = createStatus,
-                                    onRequireAuth = { showAuthSheet = true },
-                                    onPublishPost = { mediaType, uris, name, desc, price, curr, loc, cat ->
-                                        val uid = session?.userId ?: return@CreatePostScreen
-                                        scope.launch {
-                                            isPublishing = true
-                                            uploadProgress = 0.1f
-                                            createStatus = null
-                                            val uploadedUrls = mutableListOf<String>()
-
-                                            uris.forEachIndexed { index, uri ->
-                                                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                                if (bytes != null) {
-                                                    val ext = if (mediaType == "video") "mp4" else "jpg"
-                                                    val mime = if (mediaType == "video") "video/mp4" else "image/jpeg"
-                                                    val path = "$uid/${UUID.randomUUID()}.$ext"
-                                                    api.uploadFileToBucket(
-                                                        bucket = AppConfig.BUCKET_MEDIA_POSTS,
-                                                        objectPath = path,
-                                                        bytes = bytes,
-                                                        mimeType = mime,
-                                                        onProgress = { p ->
-                                                            val base = index.toFloat() / uris.size.coerceAtLeast(1)
-                                                            uploadProgress = (base + (p / uris.size.coerceAtLeast(1))) * 0.85f
-                                                        }
-                                                    ).onSuccess { url -> uploadedUrls.add(url) }
-                                                }
-                                            }
-
-                                            val finalMediaUrls = if (uploadedUrls.isNotEmpty()) {
-                                                uploadedUrls
-                                            } else {
-                                                listOf("${AppConfig.SUPABASE_URL}/storage/v1/object/public/${AppConfig.BUCKET_MEDIA_POSTS}/$uid/listing_${UUID.randomUUID()}.jpg")
-                                            }
-
-                                            uploadProgress = 0.92f
-                                            api.createPost(
-                                                authorId = uid,
-                                                mediaType = mediaType,
-                                                mediaUrls = finalMediaUrls,
-                                                productName = name,
-                                                description = desc,
-                                                priceAmount = price,
-                                                currencyCode = curr,
-                                                productLocation = loc,
-                                                category = cat
-                                            ).onSuccess {
-                                                uploadProgress = 1f
-                                                createStatus = "Listing published successfully!"
-                                                refreshAllData()
-                                                currentDestination = NavDestination.MARKET
-                                            }.onFailure {
-                                                createStatus = it.message ?: "Failed to publish listing"
-                                            }
-
-                                            isPublishing = false
-                                        }
-                                    }
-                                )
-                            }
-
-                            NavDestination.ACTIVITY -> {
-                                ActivityNotificationsScreen(
-                                    isAuthenticated = session != null && !session?.accessToken.isNullOrBlank(),
-                                    notifications = notifications,
-                                    onRequireAuth = { showAuthSheet = true },
-                                    onMarkRead = { item ->
-                                        scope.launch {
-                                            api.markNotificationRead(item.id).onSuccess { refreshAllData() }
-                                        }
-                                    }
-                                )
-                            }
-
-                            NavDestination.PROFILE -> {
-                                ProfileAndSellerScreen(
-                                    currentUser = currentUser,
-                                    myApplication = mySellerApp,
-                                    userPosts = rawPosts.filter { it.authorId == currentUser?.id },
-                                    statusMessage = profileStatus,
-                                    onOpenAuth = { showAuthSheet = true },
-                                    onSignOut = {
-                                        api.signOut()
-                                        refreshAllData()
-                                    },
-                                    onSaveProfile = { fullName, username, bio, profileLoc, whatsapp ->
-                                        val prof = currentUser ?: return@ProfileAndSellerScreen
-                                        scope.launch {
-                                            api.updateProfile(
-                                                prof.copy(
-                                                    fullName = fullName,
-                                                    username = username.ifBlank { null },
-                                                    bio = bio,
-                                                    profileLocation = profileLoc,
-                                                    whatsappNumber = whatsapp
-                                                )
-                                            ).onSuccess {
-                                                currentUser = it
-                                                profileStatus = "Profile updated."
-                                            }.onFailure {
-                                                profileStatus = it.message ?: "Could not save profile"
-                                            }
-                                        }
-                                    },
-                                    onApplySeller = { bizName, whatsapp, prodLoc, catFocus, notes ->
-                                        val uid = session?.userId ?: return@ProfileAndSellerScreen
-                                        scope.launch {
-                                            api.submitSellerApplication(
-                                                SellerApplication(
-                                                    userId = uid,
-                                                    businessName = bizName,
-                                                    whatsappNumber = whatsapp,
-                                                    productLocation = prodLoc,
-                                                    categoryFocus = catFocus,
-                                                    pitchNotes = notes
-                                                )
-                                            ).onSuccess {
-                                                mySellerApp = it
-                                                profileStatus = "Seller application submitted for review."
-                                            }.onFailure {
-                                                profileStatus = it.message ?: "Application submission failed"
-                                            }
-                                        }
-                                    },
-                                    onOpenAdminDashboard = {
-                                        scope.launch {
-                                            api.adminFetchSellerApplications().onSuccess { adminApplications = it }
-                                            showAdminSheet = true
-                                        }
-                                    }
-                                )
-                            }
-                        }
-
-                        if (activeCommentPost != null) {
-                            ModalBottomSheet(onDismissRequest = { activeCommentPost = null }) {
-                                androidx.compose.foundation.layout.Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = androidx.compose.foundation.layout.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Comments on ${activeCommentPost!!.productName}",
-                                        style = MaterialTheme.typography.titleMedium
+                AppTab.CREATE -> CreatePostScreen(
+                    canPost = profile?.canPost == true,
+                    defaultWhatsApp = profile?.whatsappNumber ?: "",
+                    isSubmitting = isPublishing,
+                    statusMessage = publishStatus,
+                    onPublish = { title, desc, price, cat, wa, bytes, ext, mime, mediaType ->
+                        val s = session ?: return@CreatePostScreen
+                        isPublishing = true
+                        publishStatus = null
+                        scope.launch {
+                            val uploaded = SupabaseApiClient.uploadMediaBytes(s, bytes, ext, mime)
+                            uploaded.fold(
+                                onSuccess = { url ->
+                                    val created = SupabaseApiClient.createPost(s, title, desc, price, cat, url, mediaType, wa)
+                                    created.fold(
+                                        onSuccess = {
+                                            publishStatus = "Published to feed."
+                                            refreshFeed()
+                                        },
+                                        onFailure = { publishStatus = it.message }
                                     )
-                                    postComments.forEach { c ->
-                                        Text("${c.authorName}: ${c.content}", style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(
-                                            value = commentInput,
-                                            onValueChange = { commentInput = it },
-                                            placeholder = { Text("Add a comment...") },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Button(
-                                            onClick = {
-                                                val uid = session?.userId
-                                                if (uid.isNullOrBlank()) {
-                                                    activeCommentPost = null
-                                                    showAuthSheet = true
-                                                } else if (commentInput.isNotBlank()) {
-                                                    val postId = activeCommentPost!!.id
-                                                    val textToSend = commentInput
-                                                    commentInput = ""
-                                                    scope.launch {
-                                                        api.addComment(postId, uid, textToSend).onSuccess {
-                                                            api.fetchComments(postId).onSuccess { postComments = it }
-                                                            refreshAllData()
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = AbihaniRed)
-                                        ) {
-                                            Text("Post")
+                                },
+                                onFailure = { publishStatus = it.message }
+                            )
+                            isPublishing = false
+                        }
+                    }
+                )
+
+                AppTab.ACTIVITY -> ActivityNotificationsScreen(
+                    isSignedIn = session != null,
+                    items = notifications,
+                    onRefresh = {
+                        val s = session
+                        val p = profile
+                        if (s != null && p != null) refreshUserData(s, p)
+                    }
+                )
+
+                AppTab.PROFILE -> ProfileAndSellerScreen(
+                    profile = profile,
+                    isAuthLoading = isAuthLoading,
+                    authMessage = authMessage,
+                    sellerMessage = sellerMessage,
+                    pendingApplications = pendingApplications,
+                    onSignIn = { email, pw ->
+                        isAuthLoading = true
+                        authMessage = null
+                        scope.launch {
+                            SupabaseApiClient.signIn(email, pw).fold(
+                                onSuccess = { s ->
+                                    session = s
+                                    SupabaseApiClient.fetchProfile(s).fold(
+                                        onSuccess = { p ->
+                                            profile = p
+                                            refreshUserData(s, p)
+                                        },
+                                        onFailure = { authMessage = it.message }
+                                    )
+                                },
+                                onFailure = { authMessage = it.message }
+                            )
+                            isAuthLoading = false
+                        }
+                    },
+                    onSignUp = { email, pw, name ->
+                        isAuthLoading = true
+                        authMessage = null
+                        scope.launch {
+                            SupabaseApiClient.signUp(email, pw, name).fold(
+                                onSuccess = { s ->
+                                    if (s != null) {
+                                        session = s
+                                        SupabaseApiClient.fetchProfile(s).onSuccess { p ->
+                                            profile = p
+                                            refreshUserData(s, p)
                                         }
+                                    } else {
+                                        authMessage = "Account created. Confirm email if required, then sign in."
                                     }
+                                },
+                                onFailure = { authMessage = it.message }
+                            )
+                            isAuthLoading = false
+                        }
+                    },
+                    onSignOut = {
+                        session = null
+                        profile = null
+                        notifications = emptyList()
+                        pendingApplications = emptyList()
+                    },
+                    onApplySeller = { biz, wa, cat, bio ->
+                        val s = session ?: return@ProfileAndSellerScreen
+                        sellerMessage = null
+                        scope.launch {
+                            SupabaseApiClient.submitSellerApplication(s, biz, wa, cat, bio).fold(
+                                onSuccess = { sellerMessage = "Seller application submitted for admin review." },
+                                onFailure = { sellerMessage = it.message }
+                            )
+                        }
+                    },
+                    onReviewApplication = { appId, decision ->
+                        val s = session
+                        val p = profile
+                        if (s != null && p != null) {
+                            scope.launch {
+                                SupabaseApiClient.reviewSellerApplication(s, appId, decision).onSuccess {
+                                    refreshUserData(s, p)
                                 }
                             }
                         }
-
-                        if (showAuthSheet) {
-                            AuthScreen(
-                                isLoading = authLoading,
-                                errorMessage = authError,
-                                infoMessage = authInfo,
-                                onSignIn = { email, pass ->
-                                    scope.launch {
-                                        authLoading = true; authError = null; authInfo = null
-                                        api.signInWithEmail(email, pass)
-                                            .onSuccess {
-                                                showAuthSheet = false
-                                                refreshAllData()
-                                            }
-                                            .onFailure { authError = it.message }
-                                        authLoading = false
-                                    }
-                                },
-                                onSignUp = { email, pass, fullName ->
-                                    scope.launch {
-                                        authLoading = true; authError = null; authInfo = null
-                                        api.signUpWithEmail(email, pass, fullName)
-                                            .onSuccess { sess ->
-                                                if (sess.accessToken.isNotBlank()) {
-                                                    showAuthSheet = false
-                                                    refreshAllData()
-                                                } else {
-                                                    authInfo = "Verification email sent via Resend/Supabase. Verify your email, then sign in."
-                                                }
-                                            }
-                                            .onFailure { authError = it.message }
-                                        authLoading = false
-                                    }
-                                },
-                                onResetPassword = { email ->
-                                    scope.launch {
-                                        authLoading = true; authError = null; authInfo = null
-                                        api.requestPasswordReset(email)
-                                            .onSuccess { authInfo = "Password recovery email sent." }
-                                            .onFailure { authError = it.message }
-                                        authLoading = false
-                                    }
-                                },
-                                onDismiss = { showAuthSheet = false }
-                            )
-                        }
-
-                        if (showAdminSheet && AppConfig.isFounderAdmin(currentUser?.email, currentUser?.isAdmin == true)) {
-                            AdminDashboardScreen(
-                                applications = adminApplications,
-                                posts = rawPosts,
-                                onReviewApplication = { appItem, decision, notes ->
-                                    scope.launch {
-                                        api.adminReviewSellerApplication(
-                                            applicationId = appItem.id,
-                                            targetUserId = appItem.userId,
-                                            whatsappNumber = appItem.whatsappNumber,
-                                            decision = decision,
-                                            reviewerNotes = notes
-                                        ).onSuccess {
-                                            api.adminFetchSellerApplications().onSuccess { adminApplications = it }
-                                            refreshAllData()
-                                        }
-                                    }
-                                },
-                                onToggleHidePost = { post ->
-                                    scope.launch {
-                                        api.adminModeratePost(post.id, !post.isHidden).onSuccess { refreshAllData() }
-                                    }
-                                },
-                                onSuspendUser = { userId, suspend ->
-                                    scope.launch {
-                                        api.adminModerateUserSuspension(userId, suspend).onSuccess { refreshAllData() }
-                                    }
-                                },
-                                onBack = { showAdminSheet = false }
-                            )
+                    },
+                    onRefreshAdmin = {
+                        val s = session
+                        if (s != null) {
+                            scope.launch {
+                                SupabaseApiClient.fetchPendingSellerApplications(s).onSuccess { pendingApplications = it }
+                            }
                         }
                     }
-                }
+                )
             }
         }
     }

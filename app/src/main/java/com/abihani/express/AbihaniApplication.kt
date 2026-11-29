@@ -1,14 +1,14 @@
 package com.abihani.express
 
 import android.app.Application
-import com.abihani.express.core.network.SupabaseApiClient
+import com.abihani.express.service.AbihaniFirebaseMessagingService
+import com.google.firebase.messaging.FirebaseMessaging
 
 class AbihaniApplication : Application() {
-    lateinit var apiClient: SupabaseApiClient
-        private set
-
     override fun onCreate() {
         super.onCreate()
-        apiClient = SupabaseApiClient(applicationContext)
+        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+            AbihaniFirebaseMessagingService.TokenHolder.latestToken = token
+        }
     }
 }
