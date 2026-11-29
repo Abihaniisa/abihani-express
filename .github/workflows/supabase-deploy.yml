@@ -36,11 +36,15 @@ jobs:
         with:
           version: latest
 
-      - name: Link project and push database migrations
+      - name: Link project and push database migrations to linked remote
         if: steps.check_secrets.outputs.configured == 'true'
         run: |
-          supabase link --project-ref "$SUPABASE_PROJECT_REF" ${SUPABASE_DB_PASSWORD:+--password "$SUPABASE_DB_PASSWORD"}
-          supabase db push --include-all
+          supabase link --project-ref "$SUPABASE_PROJECT_REF"
+          if [ -n "${SUPABASE_DB_PASSWORD:-}" ]; then
+            supabase db push --linked --password "$SUPABASE_DB_PASSWORD" --include-all
+          else
+            supabase db push --linked --include-all
+          fi
 
       - name: Deploy Edge Functions
         if: steps.check_secrets.outputs.configured == 'true'
