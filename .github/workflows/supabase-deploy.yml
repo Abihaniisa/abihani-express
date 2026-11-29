@@ -60,7 +60,7 @@ jobs:
             if [ -d "$fn_dir" ]; then
               fn_name="$(basename "$fn_dir")"
               echo "Deploying Edge Function: $fn_name"
-              supabase functions deploy "$fn_name" --project-ref "$SUPABASE_PROJECT_REF" --yes
+              supabase functions deploy "$fn_name" --remote="$SUPABASE_PROJECT_REF" --yes
             fi
           done
 
