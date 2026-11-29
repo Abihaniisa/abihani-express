@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Abihani Express</string>
+    <string name="fcm_channel_id">abihani_alerts</string>
+    <string name="fcm_channel_name">Abihani Express Alerts</string>
 </resources>
