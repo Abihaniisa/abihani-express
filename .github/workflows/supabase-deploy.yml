@@ -37,18 +37,16 @@ jobs:
         with:
           version: latest
 
-      - name: Link project and push database migrations
+      - name: Push database migrations (uses SUPABASE_DB_URL if set)
         if: steps.check_secrets.outputs.configured == 'true'
         run: |
           if [ -n "${SUPABASE_DB_URL:-}" ]; then
             supabase db push --db-url "$SUPABASE_DB_URL" --include-all
           else
+            supabase link --project-ref "$SUPABASE_PROJECT_REF"
             if [ -n "${SUPABASE_DB_PASSWORD:-}" ]; then
-              printf '%s\n' "$SUPABASE_DB_PASSWORD" | supabase link --project-ref "$SUPABASE_PROJECT_REF" || \
-              supabase link --project-ref "$SUPABASE_PROJECT_REF"
               supabase db push --remote --password "$SUPABASE_DB_PASSWORD" --include-all
             else
-              supabase link --project-ref "$SUPABASE_PROJECT_REF"
               supabase db push --remote --include-all
             fi
           fi
