@@ -4,7 +4,25 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val keystoreFile = file("${System.getProperty("user.home")}/abihani-keystore/abihani-release.jks")
+val storePasswordProp: String? =
+    (project.findProperty("ABIHANI_STORE_PASSWORD") as String?)
+        ?: System.getenv("ABIHANI_STORE_PASSWORD")
+val keyAliasProp: String =
+    (project.findProperty("ABIHANI_KEY_ALIAS") as String?)
+        ?: System.getenv("ABIHANI_KEY_ALIAS")
+        ?: "abihani_release"
+val keyPasswordProp: String? =
+    (project.findProperty("ABIHANI_KEY_PASSWORD") as String?)
+        ?: System.getenv("ABIHANI_KEY_PASSWORD")
+        ?: storePasswordProp
+
 android {
+    applicationVariants.all {
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName = "AbihaniExpress-${name}.apk"
+        }
+    }
     namespace = "com.abihaniisa.abihaniexpress"
     compileSdk = 34
 
@@ -21,8 +39,33 @@ android {
         buildConfigField("String", "ADMIN_EMAIL", "\"abihaniexpress@gmail.com\"")
     }
 
+    signingConfigs {
+        create("release") {
+            if (keystoreFile.exists() && !storePasswordProp.isNullOrBlank() && !keyPasswordProp.isNullOrBlank()) {
+                storeFile = keystoreFile
+                storePassword = storePasswordProp
+                keyAlias = keyAliasProp
+                keyPassword = keyPasswordProp
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            val hasReleaseSigning = keystoreFile.exists() &&
+                !storePasswordProp.isNullOrBlank() &&
+                !keyPasswordProp.isNullOrBlank()
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
+            val hasReleaseSigning = keystoreFile.exists() &&
+                !storePasswordProp.isNullOrBlank() &&
+                !keyPasswordProp.isNullOrBlank()
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -38,6 +81,7 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+        freeCompilerArgs += listOf("-opt-in=androidx.compose.foundation.ExperimentalFoundationApi")
     }
 
     buildFeatures {
@@ -52,6 +96,7 @@ android {
 
 dependencies {
     implementation("com.google.android.material:material:1.12.0")
+
     val composeBom = platform("androidx.compose:compose-bom:2024.06.00")
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.13.1")
